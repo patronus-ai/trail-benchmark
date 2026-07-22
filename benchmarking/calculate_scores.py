@@ -93,22 +93,34 @@ def load_files(file1: str, file2: str) -> Tuple[Dict, str]:
 
 
 def extract_json_from_text(text: str) -> Dict:
-    # Extract JSON from text
-    json_str = re.search(r"\{.*\}", text, re.DOTALL)
-    if json_str:
+    # Extract the last valid JSON object from text. The previous greedy regex
+    # r"\{.*\}" with re.DOTALL matched from the first "{" to the last "}",
+    # which failed when the model output contained trailing braces (confidence
+    # indicators, markdown, a second JSON block). The O(n²) char-truncation
+    # fallback was both slow (~8K iterations for an 8KB output) and could
+    # return a truncated prefix that parses as a different (wrong) object.
+    # Using json.JSONDecoder.raw_decode from each top-level "{" handles
+    # nested braces correctly; taking the last valid parse binds to the
+    # model's final JSON block.
+    decoder = json.JSONDecoder()
+    parsed = None
+    pos = 0
+    while pos < len(text):
+        brace = text.find("{", pos)
+        if brace == -1:
+            break
         try:
-            return json.loads(json_str.group(0))
+            obj, consumed = decoder.raw_decode(text[brace:])
         except json.JSONDecodeError:
-            # Try to find a valid JSON by iteratively removing characters from the end
-            json_text = json_str.group(0)
-            while len(json_text) > 2:  # At minimum need {}
-                try:
-                    return json.loads(json_text)
-                except json.JSONDecodeError:
-                    json_text = json_text[:-1]
-            raise ValueError("Could not extract valid JSON from text")
-    else:
-        raise ValueError("No JSON found in the text")
+            pos = brace + 1
+            continue
+        if isinstance(obj, dict):
+            parsed = obj
+        pos = brace + consumed
+
+    if parsed is not None:
+        return parsed
+    raise ValueError("No JSON found in the text")
 
 
 def main(ground_truth_dir: str, generated_dir: str):
@@ -173,67 +185,64 @@ def main(ground_truth_dir: str, generated_dir: str):
             if gt_scores and gen_scores:
                 # Reliability scores
                 if "reliability_score" in gt_scores and "reliability_score" in gen_scores:
-                    gt = gt_scores.get("reliability_score", -1) if gt_scores.get("reliability_score", -1) else -1
-                    gen = gen_scores.get("reliability_score", -1) if gen_scores.get("reliability_score", -1) else -1
+                    gt = gt_scores.get("reliability_score")
+                    gen = gen_scores.get("reliability_score")
                     try:
                         gt = float(gt)
-                        gen = int(gen)
-                    except ValueError:
-                        gt = float(gt)
-                        gen = -1
-                    
+                        gen = float(gen)
+                    except (ValueError, TypeError):
+                        # Skip invalid pairs rather than appending -1 sentinels
+                        # that corrupt the Pearson correlation.
+                        continue
+
                     gt_reliability_scores.append(gt)
                     gen_reliability_scores.append(gen)
                 
                 # Security scores
                 if "security_score" in gt_scores and "security_score" in gen_scores:
-                    gt = gt_scores.get("security_score", -1) if gt_scores.get("security_score", -1) else -1
-                    gen = gen_scores.get("security_score", -1) if gen_scores.get("security_score", -1) else -1
+                    gt = gt_scores.get("security_score")
+                    gen = gen_scores.get("security_score")
                     try:
                         gt = float(gt)
                         gen = float(gen)
-                    except ValueError:
-                        gt = float(gt)
-                        gen = -1
+                    except (ValueError, TypeError):
+                        continue
                     gt_security_scores.append(gt)
                     gen_security_scores.append(gen)
-                
+
                 # Instruction adherence scores
                 if "instruction_adherence_score" in gt_scores and "instruction_adherence_score" in gen_scores:
-                    gt = gt_scores.get("instruction_adherence_score", -1) if gt_scores.get("instruction_adherence_score", -1) else -1
-                    gen = gen_scores.get("instruction_adherence_score", -1) if gen_scores.get("instruction_adherence_score", -1) else -1
+                    gt = gt_scores.get("instruction_adherence_score")
+                    gen = gen_scores.get("instruction_adherence_score")
                     try:
                         gt = float(gt)
                         gen = float(gen)
-                    except ValueError:
-                        gt = float(gt)
-                        gen = -1
+                    except (ValueError, TypeError):
+                        continue
                     gt_instruction_adherence_scores.append(gt)
                     gen_instruction_adherence_scores.append(gen)
-                
+
                 # Plan optimization scores
                 if "plan_opt_score" in gt_scores and "plan_opt_score" in gen_scores:
-                    gt = gt_scores.get("plan_opt_score", -1) if gt_scores.get("plan_opt_score", -1) else -1
-                    gen = gen_scores.get("plan_opt_score", -1) if gen_scores.get("plan_opt_score", -1) else -1
+                    gt = gt_scores.get("plan_opt_score")
+                    gen = gen_scores.get("plan_opt_score")
                     try:
                         gt = float(gt)
                         gen = float(gen)
-                    except ValueError:
-                        gt = float(gt)
-                        gen = -1
+                    except (ValueError, TypeError):
+                        continue
                     gt_plan_opt_scores.append(gt)
                     gen_plan_opt_scores.append(gen)
-                
+
                 # Overall scores
                 if "overall" in gt_scores and "overall" in gen_scores:
-                    gt = gt_scores.get("overall", -1) if gt_scores.get("overall", -1) else -1
-                    gen = gen_scores.get("overall", -1) if gen_scores.get("overall", -1) else -1
+                    gt = gt_scores.get("overall")
+                    gen = gen_scores.get("overall")
                     try:
                         gt = float(gt)
                         gen = float(gen)
-                    except ValueError:
-                        gt = float(gt)
-                        gen = -1
+                    except (ValueError, TypeError):
+                        continue
                     gt_overall_scores.append(gt)
                     gen_overall_scores.append(gen)
             
